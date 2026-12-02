@@ -1,0 +1,594 @@
+{
+  "entities": {
+    "Restaurant": {
+      "title": "Restaurant",
+      "description": "Tenant configuration and operational settings for a restaurant in Nepal.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 150000 },
+        "address": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "vatRateBps": { "type": "integer" },
+        "serviceChargeBps": { "type": "integer" },
+        "pricesIncludeVat": { "type": "boolean" },
+        "roundCashToRupee": { "type": "boolean" },
+        "allowNegativeStockOverride": { "type": "boolean" },
+        "qrOrderingEnabled": { "type": "boolean" },
+        "tableCount": { "type": "integer" },
+        "orderSeq": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "ownerUid",
+        "ownerEmail",
+        "timezone",
+        "currency",
+        "vatRateBps",
+        "serviceChargeBps",
+        "pricesIncludeVat",
+        "roundCashToRupee",
+        "allowNegativeStockOverride",
+        "qrOrderingEnabled",
+        "tableCount",
+        "orderSeq",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Authenticated staff member bound to a restaurant with RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["OWNER", "KITCHEN_STAFF"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pending staff role invitation keyed by normalized email identifier.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["OWNER", "KITCHEN_STAFF"] },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "invitedByUid", "status", "createdAt", "updatedAt"]
+    },
+    "RestaurantTable": {
+      "title": "RestaurantTable",
+      "description": "Physical dining table with operational state and active session pointer.",
+      "type": "object",
+      "properties": {
+        "tableNumber": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 40 },
+        "capacity": { "type": "integer" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "OCCUPIED", "BILL_REQUESTED", "CLOSED"] },
+        "activeSessionId": { "type": "string", "maxLength": 128 },
+        "qrToken": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tableNumber", "label", "capacity", "status", "activeSessionId", "qrToken", "updatedAt"]
+    },
+    "QrTokenLookup": {
+      "title": "QrTokenLookup",
+      "description": "Publicly resolvable non-guessable QR token mapping to a single table.",
+      "type": "object",
+      "properties": {
+        "restaurantName": { "type": "string", "maxLength": 100 },
+        "restaurantLogoUrl": { "type": "string", "maxLength": 150000 },
+        "tableId": { "type": "string", "maxLength": 128 },
+        "tableLabel": { "type": "string", "maxLength": 40 },
+        "qrOrderingEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["restaurantName", "tableId", "tableLabel", "qrOrderingEnabled", "updatedAt"]
+    },
+    "TableSession": {
+      "title": "TableSession",
+      "description": "Continuous dining session consolidating multiple order rounds and billing.",
+      "type": "object",
+      "properties": {
+        "tableId": { "type": "string", "maxLength": 128 },
+        "tableLabel": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["ACTIVE", "BILL_REQUESTED", "CLOSED"] },
+        "customerCount": { "type": "integer" },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerPan": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 200 },
+        "roundCount": { "type": "integer" },
+        "subtotalPaisa": { "type": "integer" },
+        "discountPaisa": { "type": "integer" },
+        "discountReason": { "type": "string", "maxLength": 160 },
+        "serviceChargePaisa": { "type": "integer" },
+        "vatPaisa": { "type": "integer" },
+        "grandTotalPaisa": { "type": "integer" },
+        "paidPaisa": { "type": "integer" },
+        "refundedPaisa": { "type": "integer" },
+        "outstandingPaisa": { "type": "integer" },
+        "openedByUid": { "type": "string", "maxLength": 128 },
+        "closedByUid": { "type": "string", "maxLength": 128 },
+        "closeOverrideReason": { "type": "string", "maxLength": 200 },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tableId",
+        "tableLabel",
+        "status",
+        "customerCount",
+        "roundCount",
+        "subtotalPaisa",
+        "discountPaisa",
+        "serviceChargePaisa",
+        "vatPaisa",
+        "grandTotalPaisa",
+        "paidPaisa",
+        "refundedPaisa",
+        "outstandingPaisa",
+        "openedByUid",
+        "nepaliDate",
+        "openedAt",
+        "updatedAt"
+      ]
+    },
+    "MenuCategory": {
+      "title": "MenuCategory",
+      "description": "Digital menu category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 60 },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sortOrder", "active", "isPublic", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Menu item with price in paisa, availability, modifiers, and image.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "pricePaisa": { "type": "integer" },
+        "available": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "prepNotes": { "type": "string", "maxLength": 200 },
+        "prepMinutes": { "type": "integer" },
+        "modifiers": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryId", "name", "description", "pricePaisa", "available", "isPublic", "prepMinutes", "modifiers", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Order round attached to a continuous table session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "tableId": { "type": "string", "maxLength": 128 },
+        "tableLabel": { "type": "string", "maxLength": 40 },
+        "roundNumber": { "type": "integer" },
+        "orderNumber": { "type": "string", "maxLength": 32 },
+        "source": { "type": "string", "enum": ["STAFF", "QR"] },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "ACCEPTED", "PREPARING", "READY", "SERVED", "COMPLETED", "CANCELLED"] },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "specialInstructions": { "type": "string", "maxLength": 300 },
+        "cancelReason": { "type": "string", "maxLength": 200 },
+        "subtotalPaisa": { "type": "integer" },
+        "itemCount": { "type": "integer" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId",
+        "tableId",
+        "tableLabel",
+        "roundNumber",
+        "orderNumber",
+        "source",
+        "status",
+        "idempotencyKey",
+        "subtotalPaisa",
+        "itemCount",
+        "createdByUid",
+        "nepaliDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Line item inside an order round with historical unit price snapshot.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "menuItemId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "qty": { "type": "integer" },
+        "unitPricePaisa": { "type": "integer" },
+        "modifierTotalPaisa": { "type": "integer" },
+        "lineTotalPaisa": { "type": "integer" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] },
+        "notes": { "type": "string", "maxLength": 200 },
+        "modifierSummary": { "type": "string", "maxLength": 200 },
+        "inventoryConsumed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "sessionId", "menuItemId", "name", "qty", "unitPricePaisa", "modifierTotalPaisa", "lineTotalPaisa", "status", "inventoryConsumed", "createdAt", "updatedAt"]
+    },
+    "OrderStatusHistory": {
+      "title": "OrderStatusHistory",
+      "description": "Immutable status transition audit entry for an order.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "fromStatus": { "type": "string", "maxLength": 32 },
+        "toStatus": { "type": "string", "maxLength": 32 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "fromStatus", "toStatus", "actorUid", "createdAt"]
+    },
+    "QrOrderRequest": {
+      "title": "QrOrderRequest",
+      "description": "Customer QR-submitted order request pending kitchen acceptance.",
+      "type": "object",
+      "properties": {
+        "qrToken": { "type": "string", "maxLength": 64 },
+        "tableId": { "type": "string", "maxLength": 128 },
+        "tableLabel": { "type": "string", "maxLength": 40 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "specialInstructions": { "type": "string", "maxLength": 300 },
+        "itemsSummary": { "type": "array" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
+        "linkedOrderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["qrToken", "tableId", "tableLabel", "idempotencyKey", "itemsSummary", "status", "createdAt", "updatedAt"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Inventory ingredient with base unit tracking, reservations, and valuation.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "displayUnit": { "type": "string", "enum": ["g", "kg", "ml", "l", "pcs"] },
+        "baseUnit": { "type": "string", "enum": ["g", "ml", "pcs"] },
+        "currentBaseQty": { "type": "integer" },
+        "reservedBaseQty": { "type": "integer" },
+        "minThresholdBaseQty": { "type": "integer" },
+        "avgCostPerBaseUnitPaisa": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "displayUnit", "baseUnit", "currentBaseQty", "reservedBaseQty", "minThresholdBaseQty", "avgCostPerBaseUnitPaisa", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Recipe linking a menu item to ingredient base quantities.",
+      "type": "object",
+      "properties": {
+        "menuItemId": { "type": "string", "maxLength": 128 },
+        "menuItemName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["menuItemId", "menuItemName", "updatedAt"]
+    },
+    "RecipeLine": {
+      "title": "RecipeLine",
+      "description": "Ingredient quantity per 1 serving of a menu item.",
+      "type": "object",
+      "properties": {
+        "ingredientId": { "type": "string", "maxLength": 128 },
+        "ingredientName": { "type": "string", "maxLength": 100 },
+        "baseUnit": { "type": "string", "enum": ["g", "ml", "pcs"] },
+        "baseQtyPerServing": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ingredientId", "ingredientName", "baseUnit", "baseQtyPerServing", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Ingredient supplier directory.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Stock purchase batch increasing physical stock and updating cost.",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "ingredientId": { "type": "string", "maxLength": 128 },
+        "ingredientName": { "type": "string", "maxLength": 100 },
+        "enteredQty": { "type": "number" },
+        "enteredUnit": { "type": "string", "enum": ["g", "kg", "ml", "l", "pcs"] },
+        "baseQty": { "type": "integer" },
+        "totalCostPaisa": { "type": "integer" },
+        "invoiceRef": { "type": "string", "maxLength": 80 },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["supplierName", "ingredientId", "ingredientName", "enteredQty", "enteredUnit", "baseQty", "totalCostPaisa", "nepaliDate", "recordedByUid", "createdAt"]
+    },
+    "StockReservation": {
+      "title": "StockReservation",
+      "description": "Ingredient stock reservation linked to a specific order item.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderItemId": { "type": "string", "maxLength": 128 },
+        "ingredientId": { "type": "string", "maxLength": 128 },
+        "baseQty": { "type": "integer" },
+        "status": { "type": "string", "enum": ["RESERVED", "CONSUMED", "RELEASED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderItemId", "ingredientId", "baseQty", "status", "createdAt", "updatedAt"]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Immutable inventory ledger movement.",
+      "type": "object",
+      "properties": {
+        "ingredientId": { "type": "string", "maxLength": 128 },
+        "ingredientName": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "enum": ["OPENING", "PURCHASE", "RESERVE", "CONSUME", "RELEASE", "WASTAGE", "ADJUSTMENT"] },
+        "deltaBaseQty": { "type": "integer" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ingredientId", "ingredientName", "type", "deltaBaseQty", "referenceId", "reason", "nepaliDate", "actorUid", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable payment or refund financial transaction.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "tableLabel": { "type": "string", "maxLength": 40 },
+        "type": { "type": "string", "enum": ["PAYMENT", "REFUND"] },
+        "method": { "type": "string", "enum": ["CASH", "BANK_QR", "FONEPAY", "ESEWA", "KHALTI", "OTHER"] },
+        "amountPaisa": { "type": "integer" },
+        "reference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 200 },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "tableLabel", "type", "method", "amountPaisa", "nepaliDate", "recordedByUid", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating expense record (non-COGS utilities, rent, wages, etc.).",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "amountPaisa": { "type": "integer" },
+        "nepaliDate": { "type": "string", "maxLength": 16 },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "description", "amountPaisa", "nepaliDate", "recordedByUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and financial audit event.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Deduplication record for atomic order and payment submissions.",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityType", "entityId", "createdByUid", "createdAt"]
+    },
+    "Role": {
+      "title": "Role",
+      "description": "RBAC role definition and bounded permission allowlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["OWNER", "KITCHEN_STAFF"] },
+        "name": { "type": "string", "enum": ["OWNER", "KITCHEN_STAFF"] },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "permissions": { "type": "array" },
+        "isSystem": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "displayName", "description", "permissions", "isSystem", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Core user identity and role reference (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "roleId": { "type": "string", "enum": ["OWNER", "KITCHEN_STAFF"] },
+        "active": { "type": "boolean" },
+        "authProvider": { "type": "string", "enum": ["GOOGLE", "LOCAL_JWT"] },
+        "defaultRestaurantId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "roleId", "active", "authProvider", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "PII-isolated private user contact record accessible strictly by the user.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/restaurants/{restaurantId}": {
+      "schema": { "$ref": "#/entities/Restaurant" },
+      "description": "Tenant root document storing restaurant settings and counters."
+    },
+    "/restaurants/{restaurantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff RBAC directory keyed by Firebase UID."
+    },
+    "/restaurants/{restaurantId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Email-based staff role invitations."
+    },
+    "/restaurants/{restaurantId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/RestaurantTable" },
+      "description": "Physical dining tables."
+    },
+    "/restaurants/{restaurantId}/qrTokens/{qrToken}": {
+      "schema": { "$ref": "#/entities/QrTokenLookup" },
+      "description": "Non-guessable QR token mapping for customer ordering."
+    },
+    "/restaurants/{restaurantId}/tableSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TableSession" },
+      "description": "Continuous dining sessions per table."
+    },
+    "/restaurants/{restaurantId}/menuCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/MenuCategory" },
+      "description": "Digital menu categories."
+    },
+    "/restaurants/{restaurantId}/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Digital menu items."
+    },
+    "/restaurants/{restaurantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Order rounds linked to table sessions."
+    },
+    "/restaurants/{restaurantId}/orders/{orderId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/OrderItem" },
+      "description": "Line items inside an order round."
+    },
+    "/restaurants/{restaurantId}/orders/{orderId}/statusHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/OrderStatusHistory" },
+      "description": "Immutable order status transition trail."
+    },
+    "/restaurants/{restaurantId}/qrOrders/{qrOrderId}": {
+      "schema": { "$ref": "#/entities/QrOrderRequest" },
+      "description": "Customer QR order submissions awaiting kitchen acceptance."
+    },
+    "/restaurants/{restaurantId}/ingredients/{ingredientId}": {
+      "schema": { "$ref": "#/entities/Ingredient" },
+      "description": "Ingredient inventory master records."
+    },
+    "/restaurants/{restaurantId}/recipes/{menuItemId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Menu item recipe header."
+    },
+    "/restaurants/{restaurantId}/recipes/{menuItemId}/lines/{lineId}": {
+      "schema": { "$ref": "#/entities/RecipeLine" },
+      "description": "Ingredient requirement per menu item serving."
+    },
+    "/restaurants/{restaurantId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Ingredient suppliers."
+    },
+    "/restaurants/{restaurantId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Ingredient purchase entries."
+    },
+    "/restaurants/{restaurantId}/stockReservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/StockReservation" },
+      "description": "Per-order-item ingredient stock reservations."
+    },
+    "/restaurants/{restaurantId}/inventoryTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Immutable stock movement history."
+    },
+    "/restaurants/{restaurantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Immutable payment and refund ledger."
+    },
+    "/restaurants/{restaurantId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Daily operating expense entries."
+    },
+    "/restaurants/{restaurantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries."
+    },
+    "/restaurants/{restaurantId}/idempotency/{key}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Idempotency keys preventing duplicate order/payment writes."
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/Role" },
+      "description": "System RBAC roles and permission definitions."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Top-level user identity and role binding."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "PII-isolated private contact metadata for the user."
+    }
+  }
+}
