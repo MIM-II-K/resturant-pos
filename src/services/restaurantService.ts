@@ -16,6 +16,7 @@ import { db } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { calculateConsolidatedBill, calculatePaymentSummary } from '../domain/money';
 import {
+  computeOrderItemLineTotalPaisa,
   normalizeCustomerBillingDetails,
   type CustomerBillingDetails,
 } from '../domain/billing';
@@ -1194,6 +1195,405 @@ export async function applySessionDiscount(params: {
     });
   } catch (err) {
     if (isFirestoreSdkError(err)) handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}/tableSessions/${sessionId}`);
+    throw err;
+  }
+}
+
+export interface BillItemEditInput {
+  orderId: string;
+  itemId: string;
+  qty: number;
+  unitPricePaisa: number;
+  notes?: string;
+  cancelled?: boolean;
+}
+
+export interface NewBillItemInput {
+  menuItemId: string;
+  name: string;
+  qty: number;
+  unitPricePaisa: number;
+  notes?: string;
+}
+
+export async function saveSessionBillEdits(params: {
+  restaurantId: string;
+  config: RestaurantConfig;
+  sessionId: string;
+  customerCount: number;
+  customerDetails: Partial<CustomerBillingDetails>;
+  discountPaisa: number;
+  discountReason: string;
+  itemEdits: BillItemEditInput[];
+  addedItems: NewBillItemInput[];
+  actor: ActorContext;
+}): Promise<void> {
+  const {
+    restaurantId,
+    config,
+    sessionId,
+    customerCount,
+    customerDetails,
+    discountPaisa,
+    discountReason,
+    itemEdits,
+    addedItems,
+    actor,
+  } = params;
+
+  const restRef = doc(db, 'restaurants', restaurantId);
+  const sessionRef = doc(db, 'restaurants', restaurantId, 'tableSessions', sessionId);
+  const normalizedCust = normalizeCustomerBillingDetails(customerDetails);
+  const nepaliDate = getNepaliDateKey();
+
+  // Preload orders in session and their items before entering transaction
+  const sessionOrdersSnap = await getDocs(
+    query(collection(db, 'restaurants', restaurantId, 'orders'), where('sessionId', '==', sessionId)),
+  );
+  const activeOrders = sessionOrdersSnap.docs.filter((d) => {
+    const st = d.data().status;
+    return st !== 'CANCELLED' && st !== 'DRAFT';
+  });
+
+  const preloadedOrderItems = new Map<string, OrderItem[]>();
+  await Promise.all(
+    activeOrders.map(async (oDoc) => {
+      const iSnap = await getDocs(collection(db, 'restaurants', restaurantId, 'orders', oDoc.id, 'items'));
+      preloadedOrderItems.set(
+        oDoc.id,
+        iSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<OrderItem, 'id'>) })),
+      );
+    }),
+  );
+
+  // Preload any RESERVED stock reservations for items being cancelled
+  const cancelledOrderIds = Array.from(
+    new Set(itemEdits.filter((e) => e.cancelled).map((e) => e.orderId)),
+  );
+  const preloadedReservations = new Map<string, { id: string; data: StockReservation }[]>();
+  await Promise.all(
+    cancelledOrderIds.map(async (orderId) => {
+      const rSnap = await getDocs(
+        query(collection(db, 'restaurants', restaurantId, 'stockReservations'), where('orderId', '==', orderId)),
+      );
+      preloadedReservations.set(
+        orderId,
+        rSnap.docs
+          .filter((d) => d.data().status === 'RESERVED')
+          .map((d) => ({ id: d.id, data: d.data() as StockReservation })),
+      );
+    }),
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [restSnap, sessSnap] = await Promise.all([tx.get(restRef), tx.get(sessionRef)]);
+      if (!restSnap.exists() || !sessSnap.exists()) throw new Error('Restaurant or table session not found.');
+      const restData = restSnap.data();
+      const sess = sessSnap.data();
+      if (sess.status === 'CLOSED') {
+        throw new Error('Cannot edit a closed session. Reopen the session first.');
+      }
+
+      // Read all active order docs & edited item docs upfront (reads before writes)
+      const orderRefs = activeOrders.map((d) => doc(db, 'restaurants', restaurantId, 'orders', d.id));
+      const orderSnaps = await Promise.all(orderRefs.map((ref) => tx.get(ref)));
+
+      const editByKey = new Map<string, BillItemEditInput>();
+      for (const edit of itemEdits) {
+        editByKey.set(`${edit.orderId}::${edit.itemId}`, edit);
+      }
+
+      const itemRefsToRead = itemEdits.map((e) =>
+        doc(db, 'restaurants', restaurantId, 'orders', e.orderId, 'items', e.itemId),
+      );
+      const itemSnaps = await Promise.all(itemRefsToRead.map((ref) => tx.get(ref)));
+      const liveItemMap = new Map<string, { ref: ReturnType<typeof doc>; data: OrderItem }>();
+      itemSnaps.forEach((snap, idx) => {
+        if (snap.exists()) {
+          const e = itemEdits[idx];
+          liveItemMap.set(`${e.orderId}::${e.itemId}`, {
+            ref: snap.ref,
+            data: { id: snap.id, ...(snap.data() as Omit<OrderItem, 'id'>) },
+          });
+        }
+      });
+
+      // Read reservations & ingredients upfront for cancelled items
+      const cancelledItemIds = new Set(itemEdits.filter((e) => e.cancelled).map((e) => e.itemId));
+      const reservationRefs: { ref: ReturnType<typeof doc>; itemId: string; ingredientId: string; baseQty: number }[] = [];
+      for (const orderId of cancelledOrderIds) {
+        for (const r of preloadedReservations.get(orderId) || []) {
+          if (cancelledItemIds.has(r.data.orderItemId)) {
+            reservationRefs.push({
+              ref: doc(db, 'restaurants', restaurantId, 'stockReservations', r.id),
+              itemId: r.data.orderItemId,
+              ingredientId: r.data.ingredientId,
+              baseQty: r.data.baseQty,
+            });
+          }
+        }
+      }
+      const resSnaps = await Promise.all(reservationRefs.map((r) => tx.get(r.ref)));
+      const uniqueIngredientIds = Array.from(new Set(reservationRefs.map((r) => r.ingredientId)));
+      const ingMap = new Map<string, { ref: ReturnType<typeof doc>; data: Ingredient }>();
+      for (const ingId of uniqueIngredientIds) {
+        const ref = doc(db, 'restaurants', restaurantId, 'ingredients', ingId);
+        const snap = await tx.get(ref);
+        if (snap.exists()) {
+          ingMap.set(ingId, { ref, data: { id: snap.id, ...(snap.data() as Omit<Ingredient, 'id'>) } });
+        }
+      }
+
+      const now = serverTimestamp();
+
+      // Release reservations for cancelled unconsumed items
+      resSnaps.forEach((snap, idx) => {
+        if (!snap.exists()) return;
+        const rData = snap.data();
+        if (rData.status !== 'RESERVED') return;
+        const meta = reservationRefs[idx];
+        const ingEntry = ingMap.get(meta.ingredientId);
+        if (ingEntry) {
+          ingEntry.data.reservedBaseQty = Math.max(0, ingEntry.data.reservedBaseQty - meta.baseQty);
+          tx.set(doc(db, 'restaurants', restaurantId, 'inventoryTransactions', makeId('itx')), {
+            ingredientId: meta.ingredientId,
+            ingredientName: ingEntry.data.name,
+            type: 'RELEASE',
+            deltaBaseQty: meta.baseQty,
+            referenceId: rData.orderId,
+            reason: `Released via bill edit on ${sess.tableLabel}`,
+            nepaliDate,
+            actorUid: actor.uid,
+            createdAt: now,
+          });
+        }
+        tx.update(snap.ref, { status: 'RELEASED', updatedAt: now });
+      });
+      for (const ingEntry of ingMap.values()) {
+        tx.update(ingEntry.ref, {
+          reservedBaseQty: ingEntry.data.reservedBaseQty,
+          updatedAt: now,
+        });
+      }
+
+      // Compute updated orders & items
+      let newSessionSubtotalPaisa = 0;
+      let activeRoundCount = 0;
+      let maxRoundNumber = 0;
+
+      orderSnaps.forEach((oSnap) => {
+        if (!oSnap.exists()) return;
+        const oData = oSnap.data();
+        if (oData.status === 'CANCELLED' || oData.status === 'DRAFT') return;
+        maxRoundNumber = Math.max(maxRoundNumber, oData.roundNumber || 0);
+
+        const items = preloadedOrderItems.get(oSnap.id) || [];
+        let orderSubtotal = 0;
+        let orderItemCount = 0;
+        let hasActiveItem = false;
+        let orderModified = false;
+
+        for (const item of items) {
+          const edit = editByKey.get(`${oSnap.id}::${item.id}`);
+          const live = liveItemMap.get(`${oSnap.id}::${item.id}`);
+          const baseItem = live?.data || item;
+
+          if (edit && live) {
+            if (edit.cancelled) {
+              if (baseItem.status !== 'CANCELLED') {
+                orderModified = true;
+                tx.update(live.ref, {
+                  status: 'CANCELLED',
+                  lineTotalPaisa: 0,
+                  updatedAt: now,
+                });
+              }
+              continue;
+            }
+
+            const newQty = Math.min(100, Math.max(1, Math.trunc(edit.qty)));
+            const newUnit = Math.max(0, Math.trunc(edit.unitPricePaisa));
+            const modTotal = Math.max(0, Math.trunc(baseItem.modifierTotalPaisa || 0));
+            const newLineTotal = computeOrderItemLineTotalPaisa(newQty, newUnit, modTotal);
+            const newNotes = (edit.notes ?? '').trim().slice(0, 200);
+            const oldNotes = (baseItem.notes ?? '').trim();
+
+            if (
+              newQty !== baseItem.qty ||
+              newUnit !== baseItem.unitPricePaisa ||
+              newLineTotal !== baseItem.lineTotalPaisa ||
+              newNotes !== oldNotes
+            ) {
+              orderModified = true;
+              tx.update(live.ref, {
+                qty: newQty,
+                unitPricePaisa: newUnit,
+                lineTotalPaisa: newLineTotal,
+                notes: newNotes,
+                updatedAt: now,
+              });
+            }
+
+            if (baseItem.status !== 'CANCELLED') {
+              hasActiveItem = true;
+              orderSubtotal += newLineTotal;
+              orderItemCount += newQty;
+            }
+          } else if (baseItem.status !== 'CANCELLED') {
+            hasActiveItem = true;
+            orderSubtotal += Math.max(0, Math.trunc(baseItem.lineTotalPaisa));
+            orderItemCount += Math.max(0, Math.trunc(baseItem.qty));
+          }
+        }
+
+        if (!hasActiveItem) {
+          tx.update(oSnap.ref, {
+            status: 'CANCELLED',
+            cancelReason: 'Removed during bill edit',
+            subtotalPaisa: 0,
+            itemCount: Math.max(1, oData.itemCount || 1),
+            updatedAt: now,
+          });
+        } else {
+          if (orderModified || orderSubtotal !== oData.subtotalPaisa) {
+            tx.update(oSnap.ref, {
+              subtotalPaisa: orderSubtotal,
+              itemCount: Math.min(100, Math.max(1, orderItemCount)),
+              updatedAt: now,
+            });
+          }
+          newSessionSubtotalPaisa += orderSubtotal;
+          activeRoundCount += 1;
+        }
+      });
+
+      // Add any newly appended bill items as a STAFF adjustment round
+      const validAdded = addedItems.filter((a) => a.name.trim() && a.qty > 0 && a.unitPricePaisa >= 0);
+      if (validAdded.length > 0) {
+        const nextSeq = (restData.orderSeq || 0) + 1;
+        const orderNumber = formatOrderNumber(nextSeq);
+        const newOrderId = makeId('ord');
+        const roundNumber = maxRoundNumber + 1;
+        let addedSubtotal = 0;
+        let addedCount = 0;
+
+        const preparedAdded = validAdded.map((a) => {
+          const qty = Math.min(100, Math.max(1, Math.trunc(a.qty)));
+          const unitPricePaisa = Math.max(0, Math.trunc(a.unitPricePaisa));
+          const lineTotalPaisa = computeOrderItemLineTotalPaisa(qty, unitPricePaisa, 0);
+          addedSubtotal += lineTotalPaisa;
+          addedCount += qty;
+          return {
+            id: makeId('oi'),
+            menuItemId: a.menuItemId || 'custom_bill_item',
+            name: a.name.trim().slice(0, 100),
+            qty,
+            unitPricePaisa,
+            lineTotalPaisa,
+            notes: a.notes?.trim().slice(0, 200) || undefined,
+          };
+        });
+
+        tx.update(restRef, { orderSeq: nextSeq, updatedAt: now });
+        tx.set(doc(db, 'restaurants', restaurantId, 'orders', newOrderId), {
+          sessionId,
+          tableId: sess.tableId,
+          tableLabel: sess.tableLabel,
+          roundNumber,
+          orderNumber,
+          source: 'STAFF',
+          status: 'SERVED',
+          idempotencyKey: `billedit_${newOrderId}`,
+          specialInstructions: 'Added via Bill Editor',
+          subtotalPaisa: addedSubtotal,
+          itemCount: Math.min(100, Math.max(1, addedCount)),
+          createdByUid: actor.uid,
+          nepaliDate,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        for (const item of preparedAdded) {
+          const itemDoc: Record<string, unknown> = {
+            orderId: newOrderId,
+            sessionId,
+            menuItemId: item.menuItemId,
+            name: item.name,
+            qty: item.qty,
+            unitPricePaisa: item.unitPricePaisa,
+            modifierTotalPaisa: 0,
+            lineTotalPaisa: item.lineTotalPaisa,
+            status: 'SERVED',
+            inventoryConsumed: false,
+            createdAt: now,
+            updatedAt: now,
+          };
+          if (item.notes) itemDoc.notes = item.notes;
+          tx.set(doc(db, 'restaurants', restaurantId, 'orders', newOrderId, 'items', item.id), itemDoc);
+        }
+
+        tx.set(doc(db, 'restaurants', restaurantId, 'orders', newOrderId, 'statusHistory', makeId('hist')), {
+          orderId: newOrderId,
+          fromStatus: 'NEW',
+          toStatus: 'SERVED',
+          actorUid: actor.uid,
+          note: 'Added from Bill Editor',
+          createdAt: now,
+        });
+
+        newSessionSubtotalPaisa += addedSubtotal;
+        activeRoundCount += 1;
+      }
+
+      const safeDiscountPaisa = Math.min(
+        newSessionSubtotalPaisa,
+        Math.max(0, Math.trunc(discountPaisa)),
+      );
+      const bill = calculateConsolidatedBill({
+        subtotalPaisa: newSessionSubtotalPaisa,
+        discountPaisa: safeDiscountPaisa,
+        serviceChargeBps: config.serviceChargeBps,
+        vatRateBps: config.vatRateBps,
+        pricesIncludeVat: config.pricesIncludeVat,
+        roundCashToRupee: config.roundCashToRupee,
+      });
+
+      const netCollected = (sess.paidPaisa || 0) - (sess.refundedPaisa || 0);
+      const safeCustomerCount = Math.min(100, Math.max(1, Math.trunc(customerCount || sess.customerCount || 1)));
+
+      tx.update(sessionRef, {
+        customerCount: safeCustomerCount,
+        customerName: normalizedCust.customerName,
+        customerPhone: normalizedCust.customerPhone,
+        customerPan: normalizedCust.customerPan,
+        customerAddress: normalizedCust.customerAddress,
+        roundCount: activeRoundCount,
+        subtotalPaisa: bill.subtotalPaisa,
+        discountPaisa: bill.discountPaisa,
+        discountReason: bill.discountPaisa > 0 ? discountReason.trim().slice(0, 160) : '',
+        serviceChargePaisa: bill.serviceChargePaisa,
+        vatPaisa: bill.vatPaisa,
+        grandTotalPaisa: bill.grandTotalPaisa,
+        outstandingPaisa: bill.grandTotalPaisa - netCollected,
+        updatedAt: now,
+      });
+
+      tx.set(doc(db, 'restaurants', restaurantId, 'auditLogs', makeId('log')), {
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: 'BILL_EDITED',
+        entityType: 'tableSession',
+        entityId: sessionId,
+        details: `Edited bill for ${sess.tableLabel}: subtotal ${bill.subtotalPaisa}p, discount ${bill.discountPaisa}p, grand total ${bill.grandTotalPaisa}p`,
+        createdAt: now,
+      });
+    });
+  } catch (err) {
+    if (isFirestoreSdkError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, `restaurants/${restaurantId}/tableSessions/${sessionId}`);
+    }
     throw err;
   }
 }

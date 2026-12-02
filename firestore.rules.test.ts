@@ -72,4 +72,6 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   assert.ok(rules.includes('isValidLogoUrl('));
   assert.ok(rules.includes('customerName'));
   assert.ok(rules.includes('customerPan'));
+  // Owner can edit bill item qty/totals while kitchen staff remains locked
+  assert.ok(rules.includes("isRestaurantOwner(restaurantId) && incoming().diff(existing()).affectedKeys().hasOnly([\n                'name', 'qty', 'unitPricePaisa'"));
 });

@@ -38,9 +38,14 @@ import {
   updateQrCartItemQty,
 } from './qrMenu';
 import {
+  buildConsolidatedReceiptLines,
+  computeOrderItemLineTotalPaisa,
+  formatBillReference,
   formatCustomerBillingMeta,
+  formatThermalAmount,
   hasCustomerBillingDetails,
   normalizeCustomerBillingDetails,
+  summarizeBillPayments,
 } from './billing';
 import {
   computeContainedDimensions,
@@ -435,3 +440,73 @@ test('Restaurant logo file validation, dimension scaling, and URL safety checks'
   assert.equal(isValidLogoUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
   assert.equal(isValidLogoUrl('javascript:alert(1)'), false);
 });
+
+test('Consolidated receipt lines merge matching active dishes, exclude cancelled items, and summarize payments', () => {
+  assert.equal(computeOrderItemLineTotalPaisa(3, 22000, 3000), 75000);
+  assert.equal(formatBillReference('sess_1733_abcd12', '2026-12-02'), 'INV-20261202-BCD12');
+  assert.equal(formatThermalAmount(111870), '1,118.70');
+  assert.equal(formatThermalAmount(50000), '500.00');
+
+  const lines = buildConsolidatedReceiptLines([
+    {
+      menuItemId: 'm1',
+      name: 'Chicken Momo',
+      qty: 2,
+      unitPricePaisa: 22000,
+      modifierTotalPaisa: 0,
+      lineTotalPaisa: 44000,
+      status: 'SERVED',
+    },
+    {
+      menuItemId: 'm1',
+      name: 'Chicken Momo',
+      qty: 1,
+      unitPricePaisa: 22000,
+      modifierTotalPaisa: 0,
+      lineTotalPaisa: 22000,
+      status: 'READY',
+    },
+    {
+      menuItemId: 'm1',
+      name: 'Chicken Momo',
+      qty: 1,
+      unitPricePaisa: 22000,
+      modifierTotalPaisa: 3000,
+      lineTotalPaisa: 25000,
+      modifierSummary: 'Add Jhol',
+      status: 'SERVED',
+    },
+    {
+      menuItemId: 'm2',
+      name: 'Cancelled Coke',
+      qty: 2,
+      unitPricePaisa: 8000,
+      modifierTotalPaisa: 0,
+      lineTotalPaisa: 16000,
+      status: 'CANCELLED',
+    },
+  ]);
+
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].name, 'Chicken Momo');
+  assert.equal(lines[0].qty, 3);
+  assert.equal(lines[0].lineTotalPaisa, 66000);
+  assert.equal(lines[1].qty, 1);
+  assert.equal(lines[1].effectiveUnitPaisa, 25000);
+  assert.equal(lines[1].modifierSummary, 'Add Jhol');
+
+  const summary = summarizeBillPayments([
+    { type: 'PAYMENT', method: 'FONEPAY', amountPaisa: 50000 },
+    { type: 'PAYMENT', method: 'CASH', amountPaisa: 40000 },
+    { type: 'PAYMENT', method: 'CASH', amountPaisa: 20000 },
+    { type: 'REFUND', method: 'CASH', amountPaisa: 10000 },
+  ]);
+  assert.equal(summary.totalPaidPaisa, 110000);
+  assert.equal(summary.totalRefundedPaisa, 10000);
+  assert.equal(summary.netCollectedPaisa, 100000);
+  assert.deepEqual(summary.byMethod, [
+    { method: 'FONEPAY', amountPaisa: 50000 },
+    { method: 'CASH', amountPaisa: 60000 },
+  ]);
+});
+

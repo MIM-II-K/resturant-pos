@@ -716,7 +716,6 @@ service cloud.firestore {
           && isValidOrder(incoming())
           && incoming().createdByUid == existing().createdByUid
           && incoming().idempotencyKey == existing().idempotencyKey
-          && incoming().subtotalPaisa == existing().subtotalPaisa
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
@@ -724,9 +723,12 @@ service cloud.firestore {
           )
           && (
             (isRestaurantOwner(restaurantId) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'sessionId', 'tableId', 'tableLabel', 'status', 'specialInstructions', 'cancelReason', 'acceptedByUid', 'readyAt', 'updatedAt'
+              'sessionId', 'tableId', 'tableLabel', 'status', 'specialInstructions', 'cancelReason',
+              'subtotalPaisa', 'itemCount', 'acceptedByUid', 'readyAt', 'updatedAt'
             ])) ||
             (isKitchenOrOwner(restaurantId)
+              && incoming().subtotalPaisa == existing().subtotalPaisa
+              && incoming().itemCount == existing().itemCount
               && incoming().status in ['ACCEPTED', 'PREPARING', 'READY', 'CANCELLED']
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'cancelReason', 'acceptedByUid', 'readyAt', 'updatedAt'
@@ -752,13 +754,20 @@ service cloud.firestore {
             && incoming().orderId == existing().orderId
             && incoming().sessionId == existing().sessionId
             && incoming().menuItemId == existing().menuItemId
-            && incoming().qty == existing().qty
-            && incoming().unitPricePaisa == existing().unitPricePaisa
-            && incoming().modifierTotalPaisa == existing().modifierTotalPaisa
-            && incoming().lineTotalPaisa == existing().lineTotalPaisa
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'inventoryConsumed', 'updatedAt']);
+            && (
+              (isRestaurantOwner(restaurantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'qty', 'unitPricePaisa', 'modifierTotalPaisa', 'lineTotalPaisa',
+                'status', 'notes', 'modifierSummary', 'inventoryConsumed', 'updatedAt'
+              ])) ||
+              (isKitchenOrOwner(restaurantId)
+                && incoming().qty == existing().qty
+                && incoming().unitPricePaisa == existing().unitPricePaisa
+                && incoming().modifierTotalPaisa == existing().modifierTotalPaisa
+                && incoming().lineTotalPaisa == existing().lineTotalPaisa
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'inventoryConsumed', 'updatedAt']))
+            );
 
           allow delete: if false;
         }

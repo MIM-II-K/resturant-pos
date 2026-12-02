@@ -659,3 +659,54 @@ export function useOrderItemsList(restaurantId: string | null, orderId: string |
 
   return items;
 }
+
+export function useSessionOrderItems(restaurantId: string | null, orderIds: string[]): OrderItem[] {
+  const [itemsByOrder, setItemsByOrder] = useState<Record<string, OrderItem[]>>({});
+  const orderIdsKey = orderIds.join('|');
+
+  useEffect(() => {
+    if (!restaurantId || orderIds.length === 0) {
+      setItemsByOrder({});
+      return;
+    }
+
+    const activeIds = new Set(orderIds);
+    setItemsByOrder((prev) => {
+      const next: Record<string, OrderItem[]> = {};
+      for (const id of Object.keys(prev)) {
+        if (activeIds.has(id)) next[id] = prev[id];
+      }
+      return next;
+    });
+
+    const unsubs = orderIds.map((orderId) => {
+      const path = `restaurants/${restaurantId}/orders/${orderId}/items`;
+      return onSnapshot(
+        collection(db, path),
+        (snap) => {
+          const list = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              ...(data as Omit<OrderItem, 'id' | 'createdAtMs'>),
+              createdAtMs: tsToMs(data.createdAt),
+            };
+          });
+          setItemsByOrder((prev) => ({ ...prev, [orderId]: list }));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, path),
+      );
+    });
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restaurantId, orderIdsKey]);
+
+  return useMemo(
+    () => orderIds.flatMap((id) => itemsByOrder[id] || []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderIdsKey, itemsByOrder],
+  );
+}
